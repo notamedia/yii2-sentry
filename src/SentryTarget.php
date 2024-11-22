@@ -1,10 +1,11 @@
 <?php
+
 /**
  * For the full copyright and license information, please view the LICENSE.md
  * file that was distributed with this source code.
  */
 
-namespace notamedia\sentry;
+namespace Horat1us\Yii\Sentry;
 
 use Sentry\ClientBuilder;
 use Sentry\Event;
@@ -34,19 +35,20 @@ class SentryTarget extends Target
     /**
      * @var string Sentry client key.
      */
-    public $dsn;
+    public ?string $dsn = null;
     /**
      * @var array Options of the \Sentry.
      */
-    public $clientOptions = [];
+    public array $clientOptions = [];
     /**
-     * @var bool Write the context information. The default implementation will dump user information, system variables, etc.
+     * @var bool Write the context information
+     * The default implementation will dump user information, system variables, etc.
      */
-    public $context = true;
+    public bool $context = true;
     /**
      * @var callable Callback function that can modify extra's array
      */
-    public $extraCallback;
+    public ?\Closure $extraCallback = null;
 
     /**
      * @inheritDoc
@@ -113,7 +115,8 @@ class SentryTarget extends Target
                 if ($user && ($identity = $user->getIdentity(false))) {
                     $data['userData']['id'] = $identity->getId();
                 }
-            } catch (Throwable $e) {}
+            } catch (Throwable $e) {
+            }
 
             \Sentry\withScope(function (Scope $scope) use ($text, $level, $data) {
                 if (is_array($text)) {
