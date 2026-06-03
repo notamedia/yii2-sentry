@@ -25,7 +25,7 @@ return [
 				    'levels' => ['error', 'warning'],
 				    // Write the context information (the default is true):
 				    'context' => true,
-				    // Additional options for `Sentry\init`:
+				    // Additional options for the Sentry client:
 				    'clientOptions' => ['release' => 'my-project-name@2.3.12']
 			    ],
 		    ],
@@ -124,6 +124,7 @@ Yii2 log levels converts to Sentry levels:
 \yii\log\Logger::LEVEL_WARNING => 'warning',
 \yii\log\Logger::LEVEL_INFO => 'info',
 \yii\log\Logger::LEVEL_TRACE => 'debug',
+\yii\log\Logger::LEVEL_PROFILE => 'debug',
 \yii\log\Logger::LEVEL_PROFILE_BEGIN => 'debug',
 \yii\log\Logger::LEVEL_PROFILE_END => 'debug',
 ```
