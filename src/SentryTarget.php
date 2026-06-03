@@ -33,10 +33,10 @@ use yii\web\User;
  * 'log' => [
  *     'targets' => [
  *         [
- *             'class'         => 'notamedia\sentry\SentryTarget',
- *             'dsn'           => 'https://key@sentry.io/project',
- *             'levels'        => ['error', 'warning'],
- *             'context'       => true,
+ *             'class' => 'notamedia\sentry\SentryTarget',
+ *             'dsn' => 'https://key@sentry.io/project',
+ *             'levels' => ['error', 'warning'],
+ *             'context' => true,
  *             'clientOptions' => ['release' => 'my-app@1.0.0'],
  *         ],
  *     ],
@@ -51,20 +51,23 @@ class SentryTarget extends Target
      * @var string|null Sentry DSN. Required; events are silently dropped when null.
      */
     public $dsn;
+
     /**
      * @var array Additional options passed directly to ClientBuilder::create().
-     *            See https://docs.sentry.io/platforms/php/configuration/options/
+     * See https://docs.sentry.io/platforms/php/configuration/options/
      */
     public $clientOptions = [];
+
     /**
      * @var bool Whether to append Yii's context block (session, $_SERVER, etc.)
-     *           as extra data on each event. Defaults to true.
+     * as extra data on each event. Defaults to true.
      */
     public $context = true;
+
     /**
      * @var callable|null Optional callback to transform the extra data array
-     *                    before it is attached to the Sentry event.
-     *                    Signature: function (mixed $text, array $extra): array
+     * before it is attached to the Sentry event.
+     * Signature: function (mixed $text, array $extra): array
      */
     public $extraCallback;
 
@@ -139,11 +142,11 @@ class SentryTarget extends Target
      * extra data, and user context are fully isolated between events.
      *
      * Accepted $text formats:
-     *  - string or Throwable : used directly as message text / exception
-     *  - array['msg']        : event message (overridden by 'message' if both present)
-     *  - array['message']    : event message
-     *  - array['tags']       : merged into event tags alongside the category tag
-     *  - array['exception']  : Throwable attached as EventHint on a message event
+     *  - string or Throwable: used directly as message text / exception
+     *  - array['msg']: event message (overridden by 'message' if both present)
+     *  - array['message']: event message
+     *  - array['tags']: merged into event tags alongside the category tag
+     *  - array['exception']: Throwable attached as EventHint on a message event
      *  - remaining array keys: attached as Sentry "extra" data
      */
     public function export()
@@ -162,7 +165,8 @@ class SentryTarget extends Target
             if ($user && ($identity = $user->getIdentity(false))) {
                 $userData['id'] = $identity->getId();
             }
-        } catch (Throwable $e) {}
+        } catch (Throwable $e) {
+        }
 
         foreach ($this->messages as $message) {
             [$text, $level, $category] = $message;
@@ -171,17 +175,16 @@ class SentryTarget extends Target
                 'message' => '',
                 'tags' => ['category' => $category],
                 'extra' => [],
-                'userData' => $userData,
             ];
 
-            \Sentry\withScope(function (Scope $scope) use ($text, $level, $data) {
+            \Sentry\withScope(function (Scope $scope) use ($text, $level, $data, $userData) {
                 if (is_array($text)) {
                     if (isset($text['msg'])) {
-                        $data['message'] = (string)$text['msg'];
+                        $data['message'] = (string) $text['msg'];
                         unset($text['msg']);
                     }
                     if (isset($text['message'])) {
-                        $data['message'] = (string)$text['message'];
+                        $data['message'] = (string) $text['message'];
                         unset($text['message']);
                     }
 
@@ -206,7 +209,7 @@ class SentryTarget extends Target
 
                 $data = $this->runExtraCallback($text, $data);
 
-                $scope->setUser($data['userData']);
+                $scope->setUser($userData);
                 foreach ($data['extra'] as $key => $value) {
                     $scope->setExtra((string) $key, $value);
                 }
@@ -223,7 +226,10 @@ class SentryTarget extends Target
                     $event->setMessage($data['message']);
                     $event->setLevel($this->getLogLevel($level));
 
-                    $hint = isset($data['exception']) ? EventHint::fromArray(['exception' => $data['exception']]) : null;
+                    $hint = isset($data['exception'])
+                        ? EventHint::fromArray(['exception' => $data['exception']])
+                        : null;
+
                     \Sentry\captureEvent($event, $hint);
                 }
             });
@@ -237,8 +243,8 @@ class SentryTarget extends Target
      * array messages) and the current $extra array, and must return the
      * (possibly modified) $extra array.
      *
-     * @param mixed $text  The original log text (string, array, or Throwable).
-     * @param array $data  The assembled event data array including 'extra'.
+     * @param mixed $text The original log text (string, array, or Throwable).
+     * @param array $data The assembled event data array including 'extra'.
      *
      * @return array The event data array, with 'extra' replaced by the callback's return value.
      */
