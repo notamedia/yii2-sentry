@@ -1,5 +1,12 @@
 # Change log
 
+## 2.0.0 - 2026-06-02
+### Changed
+* PHP minimum version raised to 7.4 (matching yiisoft/yii2 2.0.55 requirement)
+* Updated to `sentry/sentry` ^4.0 (switched from deprecated `sentry/sdk` meta-package)
+* Compatible with yiisoft/yii2 ^2.0.55
+* Removed deprecated `SentryTarget::getLevelName()`; consumers should map Yii `Logger::LEVEL_*` values themselves if they need string severity names
+
 ## 1.6.0-beta - 2020-10-22
 ### Changed
 * PHP updated to 7.2

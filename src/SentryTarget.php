@@ -25,31 +25,65 @@ use yii\web\Request;
 use yii\web\User;
 
 /**
- * SentryTarget records log messages in a Sentry.
+ * SentryTarget routes Yii2 log messages to Sentry as individual events.
+ *
+ * Add this target to the log component configuration:
+ *
+ * ```php
+ * 'log' => [
+ *     'targets' => [
+ *         [
+ *             'class' => 'notamedia\sentry\SentryTarget',
+ *             'dsn' => 'https://key@sentry.io/project',
+ *             'levels' => ['error', 'warning'],
+ *             'context' => true,
+ *             'clientOptions' => ['release' => 'my-app@1.0.0'],
+ *         ],
+ *     ],
+ * ],
+ * ```
  *
  * @see https://sentry.io
  */
 class SentryTarget extends Target
 {
     /**
-     * @var string Sentry client key.
+     * @var string|null Sentry DSN. Required; events are silently dropped when null.
      */
     public $dsn;
+
     /**
-     * @var array Options of the \Sentry.
+     * @var array Additional options passed directly to ClientBuilder::create().
+     * See https://docs.sentry.io/platforms/php/configuration/options/
      */
     public $clientOptions = [];
+
     /**
-     * @var bool Write the context information. The default implementation will dump user information, system variables, etc.
+     * @var bool Whether to append Yii's context block (session, $_SERVER, etc.)
+     * as extra data on each event. Defaults to true.
      */
     public $context = true;
+
     /**
-     * @var callable Callback function that can modify extra's array
+     * @var callable|null Optional callback to transform the extra data array
+     * before it is attached to the Sentry event.
+     * Signature: function (mixed $text, array $extra): array
      */
     public $extraCallback;
 
     /**
-     * @inheritDoc
+     * Builds and registers the Sentry client with the global SDK hub.
+     *
+     * Yii properties ($dsn, $clientOptions, etc.) are populated by
+     * parent::__construct() before the client is built, so they are
+     * available here via $this.
+     *
+     * The three default listener integrations are stripped from the
+     * integration list so that PHP's error handler and Yii's exception
+     * handler are not replaced by the SDK. Errors and exceptions reach
+     * Sentry exclusively through Target::export().
+     *
+     * @param array $config Yii component configuration array.
      */
     public function __construct($config = [])
     {
@@ -60,7 +94,7 @@ class SentryTarget extends Target
 
         $options = $builder->getOptions();
         $options->setIntegrations(static function (array $integrations) {
-            // Remove the default error and fatal exception listeners to let us handle those
+            // Strip listeners that would hijack PHP/Yii error handling.
             return array_filter($integrations, static function (IntegrationInterface $integration): bool {
                 if ($integration instanceof ErrorListenerIntegration) {
                     return false;
@@ -80,7 +114,18 @@ class SentryTarget extends Target
     }
 
     /**
-     * @inheritdoc
+     * Suppresses the default Yii context block on log messages.
+     *
+     * The parent implementation appends a plain-text dump of $_SERVER,
+     * session data, POST variables, etc. to every message. Sentry already
+     * captures HTTP context through its own request integration, so
+     * appending it again here would clutter each event with duplicated,
+     * unstructured text.
+     *
+     * The context data is still available via $this->context and
+     * parent::getContextMessage() when explicitly requested in export().
+     *
+     * @return string Always empty — context is attached as structured extra data instead.
      */
     protected function getContextMessage()
     {
@@ -88,10 +133,41 @@ class SentryTarget extends Target
     }
 
     /**
-     * @inheritdoc
+     * Sends each queued log message to Sentry as a separate event.
+     *
+     * Request IP and authenticated user ID are resolved once per batch
+     * (not per message) because they cannot change within a single export.
+     *
+     * Each message is dispatched inside its own Sentry scope so that tags,
+     * extra data, and user context are fully isolated between events.
+     *
+     * Accepted $text formats:
+     *  - string or Throwable: used directly as message text / exception
+     *  - array['msg']: event message (overridden by 'message' if both present)
+     *  - array['message']: event message
+     *  - array['tags']: merged into event tags alongside the category tag
+     *  - array['exception']: Throwable attached as EventHint on a message event
+     *  - remaining array keys: attached as Sentry "extra" data
      */
     public function export()
     {
+        $userData = [];
+
+        $request = Yii::$app->getRequest();
+        $ipAddress = $request instanceof Request ? $request->getUserIP() : null;
+        if ($ipAddress) {
+            $userData['ip_address'] = $ipAddress;
+        }
+
+        try {
+            /** @var User $user */
+            $user = Yii::$app->has('user', true) ? Yii::$app->get('user', false) : null;
+            if ($user && ($identity = $user->getIdentity(false))) {
+                $userData['id'] = $identity->getId();
+            }
+        } catch (Throwable $e) {
+        }
+
         foreach ($this->messages as $message) {
             [$text, $level, $category] = $message;
 
@@ -99,30 +175,16 @@ class SentryTarget extends Target
                 'message' => '',
                 'tags' => ['category' => $category],
                 'extra' => [],
-                'userData' => [],
             ];
 
-            $request = Yii::$app->getRequest();
-            if ($request instanceof Request && $request->getUserIP()) {
-                $data['userData']['ip_address'] = $request->getUserIP();
-            }
-
-            try {
-                /** @var User $user */
-                $user = Yii::$app->has('user', true) ? Yii::$app->get('user', false) : null;
-                if ($user && ($identity = $user->getIdentity(false))) {
-                    $data['userData']['id'] = $identity->getId();
-                }
-            } catch (Throwable $e) {}
-
-            \Sentry\withScope(function (Scope $scope) use ($text, $level, $data) {
+            \Sentry\withScope(function (Scope $scope) use ($text, $level, $data, $userData) {
                 if (is_array($text)) {
                     if (isset($text['msg'])) {
-                        $data['message'] = (string)$text['msg'];
+                        $data['message'] = (string) $text['msg'];
                         unset($text['msg']);
                     }
                     if (isset($text['message'])) {
-                        $data['message'] = (string)$text['message'];
+                        $data['message'] = (string) $text['message'];
                         unset($text['message']);
                     }
 
@@ -147,7 +209,7 @@ class SentryTarget extends Target
 
                 $data = $this->runExtraCallback($text, $data);
 
-                $scope->setUser($data['userData']);
+                $scope->setUser($userData);
                 foreach ($data['extra'] as $key => $value) {
                     $scope->setExtra((string) $key, $value);
                 }
@@ -164,21 +226,27 @@ class SentryTarget extends Target
                     $event->setMessage($data['message']);
                     $event->setLevel($this->getLogLevel($level));
 
-                    \Sentry\captureEvent($event, EventHint::fromArray(array_filter([
-                        'exception' => $data['exception'] ?? null,
-                    ])));
+                    $hint = isset($data['exception'])
+                        ? EventHint::fromArray(['exception' => $data['exception']])
+                        : null;
+
+                    \Sentry\captureEvent($event, $hint);
                 }
             });
         }
     }
 
     /**
-     * Calls the extra callback if it exists
+     * Applies the extraCallback to the assembled event data if one is configured.
      *
-     * @param mixed $text
-     * @param array $data
+     * The callback receives $text (with structural keys already stripped from
+     * array messages) and the current $extra array, and must return the
+     * (possibly modified) $extra array.
      *
-     * @return array
+     * @param mixed $text The original log text (string, array, or Throwable).
+     * @param array $data The assembled event data array including 'extra'.
+     *
+     * @return array The event data array, with 'extra' replaced by the callback's return value.
      */
     public function runExtraCallback($text, $data)
     {
@@ -190,32 +258,13 @@ class SentryTarget extends Target
     }
 
     /**
-     * Returns the text display of the specified level for the Sentry.
+     * Maps a Yii2 log level integer to the corresponding Sentry Severity.
      *
-     * @deprecated Deprecated from 1.5, will remove in 2.0
+     * Yii profile levels (LEVEL_PROFILE, LEVEL_PROFILE_BEGIN, LEVEL_PROFILE_END)
+     * are mapped to 'debug' because they represent timing instrumentation, not
+     * application events that warrant higher-severity Sentry grouping.
      *
-     * @param int $level The message level, e.g. [[LEVEL_ERROR]], [[LEVEL_WARNING]].
-     *
-     * @return string
-     */
-    public static function getLevelName($level)
-    {
-        static $levels = [
-            Logger::LEVEL_ERROR => 'error',
-            Logger::LEVEL_WARNING => 'warning',
-            Logger::LEVEL_INFO => 'info',
-            Logger::LEVEL_TRACE => 'debug',
-            Logger::LEVEL_PROFILE_BEGIN => 'debug',
-            Logger::LEVEL_PROFILE_END => 'debug',
-        ];
-
-        return $levels[$level] ?? 'error';
-    }
-
-    /**
-     * Translates Yii2 log levels to Sentry Severity.
-     *
-     * @param int $level
+     * @param int $level One of the Logger::LEVEL_* constants.
      *
      * @return Severity
      */
